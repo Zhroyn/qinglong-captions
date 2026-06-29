@@ -956,7 +956,7 @@ class ProcessRunner:
                 f"{profile_label} OpenCV cleanup before attempt {attempt_index}: removing conflicting cv2 wheels"
             )
             self._notify_log(
-                f"开始同步依赖: {' '.join(cleanup_cmd[:15])}{'...' if len(cleanup_cmd) > 15 else ''}"
+                f"开始同步依赖: {' '.join(cleanup_cmd)}"
             )
             cleanup_return_code = await self._run_logged_subprocess(cleanup_cmd, work_dir, env)
             self.process = None
@@ -976,7 +976,7 @@ class ProcessRunner:
             self._notify_log(f"{profile_label} OpenCV target package: {selection.package_name}")
             self._notify_log(f"{profile_label} OpenCV package spec: {selection.package_spec}")
             self._notify_log(
-                f"开始同步依赖: {' '.join(opencv_cmd[:15])}{'...' if len(opencv_cmd) > 15 else ''}"
+                f"开始同步依赖: {' '.join(opencv_cmd)}"
             )
 
             opencv_return_code = await self._run_logged_subprocess(opencv_cmd, work_dir, env)
@@ -1059,7 +1059,7 @@ class ProcessRunner:
                 self._notify_log(f"{uninstall_action} target environment: {env_name}")
                 self._notify_log(f"{uninstall_action} dependency profile: {', '.join(profile_parts)}")
                 self._notify_log(
-                    f"开始同步依赖: {' '.join(uninstall_cmd[:15])}{'...' if len(uninstall_cmd) > 15 else ''}"
+                    f"开始同步依赖: {' '.join(uninstall_cmd)}"
                 )
 
                 uninstall_code = await self._run_logged_subprocess(uninstall_cmd, work_dir, env)
@@ -1097,7 +1097,7 @@ class ProcessRunner:
 
             self._notify_log(f"{action} target environment: {env_name}")
             self._notify_log(f"{action} dependency profile: {', '.join(profile_parts)}")
-            self._notify_log(f"开始同步依赖: {' '.join(cmd[:15])}{'...' if len(cmd) > 15 else ''}")
+            self._notify_log(f"开始同步依赖: {' '.join(cmd)}")
 
             return_code = await self._run_logged_subprocess(cmd, work_dir, env)
             self.process = None
@@ -1129,7 +1129,7 @@ class ProcessRunner:
                     cleanup_cmd.extend(_SEE_THROUGH_OPENCV_CLEANUP_PACKAGES)
                     self._notify_log("see-through OpenCV cleanup: removing incompatible contrib/headless cv2 wheels")
                     self._notify_log(
-                        f"开始同步依赖: {' '.join(cleanup_cmd[:15])}{'...' if len(cleanup_cmd) > 15 else ''}"
+                        f"开始同步依赖: {' '.join(cleanup_cmd)}"
                     )
                     cleanup_return_code = await self._run_logged_subprocess(cleanup_cmd, work_dir, env)
                     self.process = None
@@ -1148,7 +1148,7 @@ class ProcessRunner:
                         "see-through OpenCV restore: reinstalling constrained numpy/opencv-python from profile"
                     )
                     self._notify_log(
-                        f"开始同步依赖: {' '.join(opencv_cmd[:15])}{'...' if len(opencv_cmd) > 15 else ''}"
+                        f"开始同步依赖: {' '.join(opencv_cmd)}"
                     )
                     opencv_return_code = await self._run_logged_subprocess(opencv_cmd, work_dir, env)
                     self.process = None
@@ -1302,7 +1302,7 @@ class ProcessRunner:
                 self._notify_log(f"runtime venv: {Path(venv_path).expanduser().resolve()}")
             self._notify_log(f"runtime python: {runtime_python}")
             self._notify_log(f"runtime dependency profile: {', '.join(profile_parts)}")
-            self._notify_log(f"开始执行: {' '.join(cmd[:15])}{'...' if len(cmd) > 15 else ''}")
+            self._notify_log(f"开始执行: {' '.join(cmd)}")
             self._notify_log(f"工作目录: {work_dir.absolute()}")
             self._notify_log("=" * 60)
 
@@ -1456,7 +1456,7 @@ class ProcessRunner:
             work_dir = Path(cwd) if cwd else Path(self.PROJECT_ROOT)
             env = self._build_env(env_vars)
 
-            self._notify_log(f"开始执行: {' '.join(cmd[:10])}...")
+            self._notify_log(f"开始执行: {' '.join(cmd)}")
             self._notify_log(f"工作目录: {work_dir.absolute()}")
             self._notify_log("=" * 60)
 
