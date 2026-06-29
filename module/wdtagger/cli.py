@@ -84,6 +84,11 @@ def setup_parser() -> argparse.ArgumentParser:
         default="rebuild",
         help="How to write captions back to Lance: rebuild from sidecar files after tagging (default), use Lance merge_insert incrementally, or skip Lance writes.",
     )
+    parser.add_argument("--output_dir", type=str, default=None,
+                        help="Directory to write caption files and JSON output (default: alongside input images)")
+    parser.add_argument("--no_lance", action="store_true", help="Skip Lance database and read images directly from input directory")
+    parser.add_argument("--only_json", action="store_true", help="When used with --no_lance, only write tags.json and skip caption files")
+    parser.add_argument("--json_name", type=str, default="tags.json", help="Output JSON filename (default: tags.json)")
     return parser
 
 

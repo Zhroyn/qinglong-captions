@@ -38,9 +38,12 @@ def write_sidecar_caption(uri: str, captions: List[str], *, caption_extension: s
         f.write(caption_separator.join(captions))
 
 
-def write_tags_json(train_data_dir: str, all_json_tags: Dict[str, Dict[str, List[str]]]) -> None:
+def write_tags_json(train_data_dir: str, all_json_tags: Dict[str, Dict[str, List[str]]], *, json_name: str = "tags.json") -> None:
+    if not json_name.lower().endswith(".json"):
+        json_name += ".json"
+
     try:
-        json_output_path = Path(train_data_dir) / "tags.json"
+        json_output_path = Path(train_data_dir) / json_name
         with json_output_path.open("w", encoding="utf-8") as jf:
             json.dump(all_json_tags, jf, ensure_ascii=False, indent=2)
         constants.console.print(f"[bold green]JSON saved to:[/bold green] {json_output_path}")
