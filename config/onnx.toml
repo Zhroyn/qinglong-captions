@@ -1,5 +1,5 @@
 [onnx_runtime.defaults]
-execution_provider = "auto"
+execution_provider = "cuda"
 force_download = false
 model_cache_dir = ""
 session_cache_dir = ""

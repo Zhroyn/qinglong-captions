@@ -124,7 +124,7 @@ def _default_provider_options() -> dict[str, dict[str, Any]]:
 
 @dataclass(frozen=True)
 class OnnxRuntimeConfig:
-    execution_provider: str = "auto"
+    execution_provider: str = "cuda"
     model_cache_dir: str = ""
     session_cache_dir: str = ""
     force_download: bool = False
@@ -152,7 +152,7 @@ class OnnxRuntimeConfig:
             provider_options[provider_name] = merged_provider
 
         return cls(
-            execution_provider=str(data.get("execution_provider", "auto") or "auto"),
+            execution_provider=str(data.get("execution_provider", "cuda") or "cuda"),
             model_cache_dir=str(data.get("model_cache_dir", "") or ""),
             session_cache_dir=str(data.get("session_cache_dir", "") or ""),
             force_download=_coerce_bool(data.get("force_download"), False),
