@@ -661,6 +661,11 @@ def process_batch(
         virtual_fs.load(zip_source)
         console_obj.print(f"[green]Loaded {len(virtual_fs.get_all_paths())} file(s) into memory (zero disk writes)[/green]")
         scan_source = zip_source
+        # 使用 zip 时，若未指定 --output_dir，默认输出到 zip 所在目录
+        if not getattr(args, "output_dir", None):
+            default_out = str(Path(zip_source).parent)
+            setattr(args, "output_dir", default_out)
+            console_obj.print(f"[dim]Output directory: {default_out}[/dim]")
     else:
         scan_source = str(Path(args.dataset_dir).resolve())
 
