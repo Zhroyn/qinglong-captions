@@ -242,6 +242,23 @@ def attempt_qwenvl(
     return content
 
 
+def resolve_media_ref(uri: str, mime: str) -> str:
+    """Return a ``file://`` URL or ``data:`` base64 URL depending on VirtualFS.
+
+    Shared by ``QwenVLProvider`` (cloud) and ``QwenVLLocalProvider`` (local)
+    so that zip entries served by VirtualFS are encoded as inline base64
+    data URLs instead of non-existent ``file://`` paths.
+    """
+    from module.virtual_fs import virtual_fs
+
+    data = virtual_fs.get(uri)
+    if data is not None:
+        import base64 as _b64
+        encoded = _b64.b64encode(data).decode("utf-8")
+        return f"data:{mime};base64,{encoded}"
+    return f"file://{Path(uri).resolve().as_posix()}"
+
+
 @register_provider("qwenvl")
 class QwenVLProvider(CloudVLMProvider):
     """QwenVL API Provider"""
@@ -250,20 +267,8 @@ class QwenVLProvider(CloudVLMProvider):
     def can_handle(cls, args, mime: str) -> bool:
         return getattr(args, "qwenVL_api_key", "") != ""
 
-    @staticmethod
-    def _resolve_media_ref(uri: str, mime: str) -> str:
-        """Return a ``file://`` URL or ``data:`` base64 URL depending on VirtualFS."""
-        from module.virtual_fs import virtual_fs
-
-        data = virtual_fs.get(uri)
-        if data is not None:
-            import base64 as _b64
-            encoded = _b64.b64encode(data).decode("utf-8")
-            return f"data:{mime};base64,{encoded}"
-        return f"file://{Path(uri).resolve().as_posix()}"
-
     def attempt(self, media: MediaContext, prompts: PromptContext) -> CaptionResult:
-        file = self._resolve_media_ref(media.uri, media.mime)
+        file = resolve_media_ref(media.uri, media.mime)
 
         if media.mime.startswith("video"):
             self.log(f"Using video: {media.uri}", "blue")

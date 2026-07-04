@@ -66,11 +66,15 @@ class QwenVLLocalProvider(LocalVLMProvider):
         if self.get_runtime_backend().is_openai:
             return self.attempt_via_openai_backend(media, prompts)
 
-        from module.providers.cloud_vlm.qwenvl import attempt_qwenvl
+        from module.providers.cloud_vlm.qwenvl import attempt_qwenvl, resolve_media_ref
 
         temp_paths: list[Path] = []
 
         def image_file_ref(uri: str, mime: str = "") -> str:
+            # VirtualFS 中的文件直接用 data: base64 URL，避免传给本地模型时路径不存在
+            from module.virtual_fs import virtual_fs
+            if virtual_fs.contains(uri):
+                return resolve_media_ref(uri, mime)
             image_path = Path(uri).resolve()
             if _needs_jpeg_input(image_path, mime):
                 image_path = _convert_to_temp_jpeg(image_path, quality=self.get_image_quality())
