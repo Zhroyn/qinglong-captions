@@ -1,21 +1,26 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import mimetypes
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
-import lance
 import pysrt
 from rich.console import Console
 from rich.progress import (
     Progress,
 )
 
-from config.config import APPLICATION_EXTENSIONS_SET, AUDIO_EXTENSIONS_SET, VIDEO_EXTENSIONS_SET
-from module.caption_pipeline.dataset_sync import update_dataset_captions
+from config.config import (
+    APPLICATION_EXTENSIONS_SET,
+    AUDIO_EXTENSIONS_SET,
+    IMAGE_EXTENSIONS_SET,
+    VIDEO_EXTENSIONS_SET,
+)
 from module.caption_pipeline.postprocess import postprocess_caption_content
 from module.caption_pipeline.scene_alignment import align_subtitles_with_scenes, create_scene_detector
 from module.providers.catalog import provider_segmentation_policy, route_provider_name
@@ -48,14 +53,119 @@ class CaptionJobResult:
     log_text: str = ""
 
 
-def _resolve_dataset(args, transform2lance_fn):
-    dataset_type = getattr(lance, "LanceDataset", None)
-    if dataset_type is not None and isinstance(args.dataset_dir, dataset_type):
-        return args.dataset_dir
+# Extension sets for direct filesystem scanning
+_ALL_MEDIA_EXTENSIONS = (
+    IMAGE_EXTENSIONS_SET
+    | VIDEO_EXTENSIONS_SET
+    | AUDIO_EXTENSIONS_SET
+    | APPLICATION_EXTENSIONS_SET
+)
 
-    if args.gemini_api_key == "" and args.mistral_api_key == "":
-        return transform2lance_fn(dataset_dir=args.dataset_dir)
-    return transform2lance_fn(dataset_dir=args.dataset_dir, save_binary=False)
+_ZIP_EXTENSIONS = frozenset({".zip"})
+
+
+def _is_zip_input(path_str: str) -> bool:
+    """Check if the input path is a .zip file."""
+    return Path(path_str).suffix.lower() in _ZIP_EXTENSIONS and Path(path_str).is_file()
+
+
+def _is_supported_media(entry: Path) -> bool:
+    """Check if a file path is a supported media file."""
+    return entry.is_file() and entry.suffix.lower() in _ALL_MEDIA_EXTENSIONS
+
+
+def _is_supported_media_suffix(suffix: str) -> bool:
+    """Check if a file suffix is a supported media type."""
+    return suffix.lower() in _ALL_MEDIA_EXTENSIONS
+
+
+def _walk_media_files(root: Path) -> Iterator[Path]:
+    """Yield all supported media files under root, sorted."""
+    for entry in sorted(root.rglob("*")):
+        if _is_supported_media(entry):
+            yield entry
+
+
+def _walk_zip_entries(zip_source: str) -> Iterator[str]:
+    """Yield all supported media paths within the virtual FS (in-memory zip)."""
+    from module.virtual_fs import virtual_fs
+
+    for path in sorted(virtual_fs.get_all_paths()):
+        suffix = Path(path).suffix.lower()
+        if _is_supported_media_suffix(suffix):
+            yield path
+
+
+def _guess_mime(filepath: Path) -> str:
+    """Guess MIME type from file extension."""
+    suffix = filepath.suffix.lower()
+    if suffix in IMAGE_EXTENSIONS_SET:
+        return f"image/{suffix.lstrip('.')}"
+    if suffix in VIDEO_EXTENSIONS_SET:
+        return f"video/{suffix.lstrip('.')}"
+    if suffix in AUDIO_EXTENSIONS_SET:
+        # Use mimetypes for audio to distinguish e.g. audio/mpeg vs audio/wav
+        mime_type, _ = mimetypes.guess_type(str(filepath))
+        if mime_type:
+            return mime_type
+        return f"audio/{suffix.lstrip('.')}"
+    if suffix in APPLICATION_EXTENSIONS_SET:
+        return f"application/{suffix.lstrip('.')}"
+    mime_type, _ = mimetypes.guess_type(str(filepath))
+    return mime_type or "application/octet-stream"
+
+
+def _file_sha256(filepath: Path) -> str:
+    """Compute SHA256 hash of a file."""
+    h = hashlib.sha256()
+    with open(filepath, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _sha256_from_bytes(data: bytes) -> str:
+    """Compute SHA256 hash of in-memory bytes."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _scan_directory(root: Path, *, is_zip: bool = False, zip_source: str = "") -> list[CaptionJob]:
+    """Walk root directory and collect all supported media files as CaptionJobs.
+
+    When is_zip=True, entries come from the in-memory VirtualFS instead of disk.
+    """
+    from module.virtual_fs import virtual_fs
+
+    jobs: list[CaptionJob] = []
+    if is_zip:
+        for entry_path in _walk_zip_entries(zip_source):
+            full_path = str(Path(zip_source).resolve() / entry_path)
+            mime = _guess_mime(Path(entry_path))
+            data = virtual_fs.get(entry_path)
+            sha256 = _sha256_from_bytes(data) if data else ""
+            jobs.append(
+                CaptionJob(
+                    index=len(jobs),
+                    filepath=full_path,
+                    mime=mime,
+                    duration=0,
+                    sha256hash=sha256,
+                )
+            )
+    else:
+        for entry in _walk_media_files(root):
+            mime = _guess_mime(entry)
+            sha256 = _file_sha256(entry)
+            jobs.append(
+                CaptionJob(
+                    index=len(jobs),
+                    filepath=str(entry),
+                    mime=mime,
+                    duration=0,
+                    sha256hash=sha256,
+                )
+            )
+    return jobs
 
 
 def _serialize_subtitles(subs: pysrt.SubRipFile) -> str:
@@ -355,25 +465,7 @@ def _positive_int(value, default: int = 1) -> int:
         return default
 
 
-def _collect_caption_jobs(scanner) -> list[CaptionJob]:
-    jobs: list[CaptionJob] = []
-    for batch in scanner.to_batches():
-        filepaths = batch["uris"].to_pylist()
-        mimes = batch["mime"].to_pylist()
-        durations = batch["duration"].to_pylist()
-        sha256hashes = batch["hash"].to_pylist()
 
-        for filepath, mime, duration, sha256hash in zip(filepaths, mimes, durations, sha256hashes):
-            jobs.append(
-                CaptionJob(
-                    index=len(jobs),
-                    filepath=filepath,
-                    mime=mime,
-                    duration=duration,
-                    sha256hash=sha256hash,
-                )
-            )
-    return jobs
 
 
 def _resolve_cloud_concurrency_provider(args, mime: str):
@@ -481,7 +573,8 @@ def _process_single_caption_job(
             console_obj.print(f"[yellow]Subtitle validation failed for {job.filepath}: {exc}[/yellow]")
 
     if output:
-        text_path, _ = write_caption_output(Path(job.filepath), output, job.mime)
+        output_dir = getattr(args, "output_dir", None) or None
+        text_path, _ = write_caption_output(Path(job.filepath), output, job.mime, output_dir=output_dir)
         console_obj.print(f"[green]Saved captions to {text_path}[/green]")
 
     _print_deferred_caption_timing(output, console_obj)
@@ -555,42 +648,48 @@ def process_batch(
     config,
     *,
     api_process_batch_fn,
-    transform2lance_fn,
-    extract_from_lance_fn,
     console_obj,
-    load_data_fn=None,
 ):
+    from module.virtual_fs import virtual_fs
+
     setattr(args, "cloud_max_concurrency", _positive_int(getattr(args, "cloud_max_concurrency", 1), 1))
-    dataset = _resolve_dataset(args, transform2lance_fn)
-    scanner = dataset.scanner(
-        columns=["uris", "blob", "mime", "captions", "duration", "hash"],
-        scan_in_order=True,
-        late_materialization=["blob"],
-        batch_size=1,
-    )
-    jobs = _collect_caption_jobs(scanner)
-    report_startup_subscription_quota(args, jobs, console_obj)
-    concurrent_provider, concurrent_max_workers = _resolve_batch_cloud_concurrency(args, jobs, console_obj)
 
-    with create_caption_progress(console_obj) as progress:
-        task = progress.add_task("[bold cyan]Processing media...", total=len(jobs))
-        results_by_index: dict[int, CaptionJobResult] = {}
-        index = 0
+    is_zip = _is_zip_input(args.dataset_dir)
+    if is_zip:
+        zip_source = str(Path(args.dataset_dir).resolve())
+        console_obj.print(f"[cyan]Detected zip input: {Path(zip_source).name}, loading into memory...[/cyan]")
+        virtual_fs.load(zip_source)
+        console_obj.print(f"[green]Loaded {len(virtual_fs.get_all_paths())} file(s) into memory (zero disk writes)[/green]")
+        scan_source = zip_source
+    else:
+        scan_source = str(Path(args.dataset_dir).resolve())
 
-        while index < len(jobs):
-            job = jobs[index]
-            if (
-                concurrent_provider is not None
-                and _resolve_cloud_concurrency_provider(args, job.mime) is concurrent_provider
-            ):
-                block = [job]
-                index += 1
-                while index < len(jobs) and _resolve_cloud_concurrency_provider(args, jobs[index].mime) is concurrent_provider:
-                    block.append(jobs[index])
+    try:
+        jobs = _scan_directory(Path(scan_source), is_zip=is_zip, zip_source=scan_source if is_zip else "")
+        if not jobs:
+            console_obj.print("[yellow]No supported media files found.[/yellow]")
+            return
+        console_obj.print(f"[cyan]Found {len(jobs)} media file(s) to process[/cyan]")
+        report_startup_subscription_quota(args, jobs, console_obj)
+        concurrent_provider, concurrent_max_workers = _resolve_batch_cloud_concurrency(args, jobs, console_obj)
+
+        with create_caption_progress(console_obj) as progress:
+            task = progress.add_task("[bold cyan]Processing media...", total=len(jobs))
+            index = 0
+
+            while index < len(jobs):
+                job = jobs[index]
+                if (
+                    concurrent_provider is not None
+                    and _resolve_cloud_concurrency_provider(args, job.mime) is concurrent_provider
+                ):
+                    block = [job]
                     index += 1
+                    while index < len(jobs) and _resolve_cloud_concurrency_provider(args, jobs[index].mime) is concurrent_provider:
+                        block.append(jobs[index])
+                        index += 1
 
-                if len(block) > 1:
-                    results_by_index.update(
+                    if len(block) > 1:
                         _run_caption_jobs_concurrently(
                             block,
                             args,
@@ -602,11 +701,22 @@ def process_batch(
                             max_workers=concurrent_max_workers,
                             provider_class=concurrent_provider,
                         )
+                        continue
+
+                    _process_single_caption_job(
+                        block[0],
+                        args,
+                        config,
+                        api_process_batch_fn=api_process_batch_fn,
+                        console_obj=console_obj,
+                        progress=progress,
+                        task_id=task,
                     )
+                    progress.update(task, advance=1)
                     continue
 
-                result = _process_single_caption_job(
-                    block[0],
+                _process_single_caption_job(
+                    job,
                     args,
                     config,
                     api_process_batch_fn=api_process_batch_fn,
@@ -614,37 +724,11 @@ def process_batch(
                     progress=progress,
                     task_id=task,
                 )
-                results_by_index[result.index] = result
                 progress.update(task, advance=1)
-                continue
+                index += 1
 
-            result = _process_single_caption_job(
-                job,
-                args,
-                config,
-                api_process_batch_fn=api_process_batch_fn,
-                console_obj=console_obj,
-                progress=progress,
-                task_id=task,
-            )
-            results_by_index[result.index] = result
-            progress.update(task, advance=1)
-            index += 1
-
-        progress.update(task, visible=False)
-
-    ordered_results = [results_by_index[job.index] for job in jobs]
-    processed_filepaths = [result.filepath for result in ordered_results]
-    results = [result.output for result in ordered_results]
-
-    dataset = update_dataset_captions(
-        dataset,
-        processed_filepaths,
-        results,
-        merge_batch_size=getattr(args, "merge_batch_size", 1000),
-        console=console_obj,
-        dataset_dir=args.dataset_dir,
-        transform2lance_fn=transform2lance_fn,
-        load_data_fn=load_data_fn,
-    )
-    extract_from_lance_fn(dataset, args.dataset_dir, clip_with_caption=not args.not_clip_with_caption)
+            progress.update(task, visible=False)
+    finally:
+        if is_zip:
+            virtual_fs.clear()
+            console_obj.print("[dim]In-memory zip data cleared[/dim]")

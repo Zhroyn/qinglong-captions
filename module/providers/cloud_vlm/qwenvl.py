@@ -79,6 +79,7 @@ def attempt_qwenvl(
     progress: Optional[Progress],
     task_id: Optional[Any],
     local_config: Optional[dict[str, Any]] = None,
+    extract_format: str = "srt",
 ) -> str:
     """Single-attempt Qwen-VL request.
 
@@ -229,10 +230,12 @@ def attempt_qwenvl(
 
     response_text = response_text.replace("[green]", "<font color='green'>").replace("[/green]", "</font>")
 
-    content = extract_code_block_content(response_text, "srt", console)
-    if not content:
-        # Trigger retry when content is empty
-        raise Exception("RETRY_EMPTY_CONTENT")
+    if extract_format:
+        content = extract_code_block_content(response_text, extract_format, console)
+        if not content:
+            raise Exception("RETRY_EMPTY_CONTENT")
+    else:
+        content = response_text
 
     if progress and task_id is not None:
         progress.update(task_id, description="Processing media...")
@@ -245,13 +248,25 @@ class QwenVLProvider(CloudVLMProvider):
 
     @classmethod
     def can_handle(cls, args, mime: str) -> bool:
-        return getattr(args, "qwenVL_api_key", "") != "" and mime.startswith("video")
+        return getattr(args, "qwenVL_api_key", "") != ""
+
+    @staticmethod
+    def _resolve_media_ref(uri: str, mime: str) -> str:
+        """Return a ``file://`` URL or ``data:`` base64 URL depending on VirtualFS."""
+        from module.virtual_fs import virtual_fs
+
+        data = virtual_fs.get(uri)
+        if data is not None:
+            import base64 as _b64
+            encoded = _b64.b64encode(data).decode("utf-8")
+            return f"data:{mime};base64,{encoded}"
+        return f"file://{Path(uri).resolve().as_posix()}"
 
     def attempt(self, media: MediaContext, prompts: PromptContext) -> CaptionResult:
-        file = f"file://{Path(media.uri).resolve().as_posix()}"
+        file = self._resolve_media_ref(media.uri, media.mime)
 
         if media.mime.startswith("video"):
-            self.log(f"Uploading video: {file}", "blue")
+            self.log(f"Using video: {media.uri}", "blue")
             messages = [
                 {
                     "role": "system",
@@ -266,21 +281,19 @@ class QwenVLProvider(CloudVLMProvider):
                 },
             ]
         elif media.mime.startswith("image"):
-            self.log(f"Preparing image: {file}", "blue")
+            self.log(f"Preparing image: {media.uri}", "blue")
             content_items = []
 
             pair_dir = getattr(self.ctx.args, "pair_dir", "")
             if pair_dir:
-                from pathlib import Path
-
-                pair_path = (Path(pair_dir) / Path(media.uri).name).resolve()
-                if pair_path.exists():
-                    pair_file = f"file://{pair_path.as_posix()}"
-                    self.log(f"Pair image: {pair_file}", "yellow")
-                    content_items.extend([{"image": file}, {"image": pair_file}])
-                else:
-                    self.log(f"Pair not found: {pair_path}", "red")
+                pair_uri = str(Path(pair_dir) / Path(media.uri).name)
+                pair_file = self._resolve_media_ref(pair_uri, media.mime)
+                # _resolve_media_ref falls back to file:// for real files
+                if pair_file.startswith("file://") and not Path(pair_uri).exists():
+                    self.log(f"Pair not found: {pair_uri}", "red")
                     return CaptionResult(raw="")
+                self.log(f"Pair image: {pair_uri}", "yellow")
+                content_items.extend([{"image": file}, {"image": pair_file}])
             else:
                 content_items.append({"image": file})
 
@@ -296,6 +309,10 @@ class QwenVLProvider(CloudVLMProvider):
                 {"role": "user", "content": [{"text": prompts.user}]},
             ]
 
+        # Images produce freeform text (scores + description), no SRT extraction needed.
+        # Videos are prompted to output SRT format, so extract the code block.
+        extract_fmt = "" if media.mime.startswith("image") else "srt"
+
         result = attempt_qwenvl(
             model_path=self.ctx.args.qwenVL_model_path,
             api_key=self.ctx.args.qwenVL_api_key,
@@ -303,6 +320,7 @@ class QwenVLProvider(CloudVLMProvider):
             console=self.ctx.console,
             progress=self.ctx.progress,
             task_id=self.ctx.task_id,
+            extract_format=extract_fmt,
         )
 
         return CaptionResult(raw=result, metadata={"provider": self.name})

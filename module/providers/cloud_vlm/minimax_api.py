@@ -244,7 +244,7 @@ class MiniMaxAPIProvider(CloudVLMProvider):
     """MiniMax API Provider
 
     使用 OpenAI 兼容接口调用 MiniMax API
-    Base URL: https://api.minimax.io/v1
+    Base URL: https://api.minimax.com/v1
     """
 
     @classmethod
@@ -263,7 +263,7 @@ class MiniMaxAPIProvider(CloudVLMProvider):
 
         # 获取配置
         api_key = self.ctx.args.minimax_api_key
-        base_url = getattr(self.ctx.args, "minimax_api_base_url", "https://api.minimax.io/v1")
+        base_url = getattr(self.ctx.args, "minimax_api_base_url", "https://api.minimax.com/v1")
         model_path = getattr(self.ctx.args, "minimax_model_path", "MiniMax-M2.5")
 
         client = OpenAI(api_key=api_key, base_url=base_url)

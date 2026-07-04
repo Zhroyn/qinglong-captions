@@ -55,17 +55,49 @@ def resolve_image_quality(
     return max(1, min(100, quality))
 
 
+def _open_image_source(image_path_or_data: str | bytes) -> Image.Image:
+    """Open an image from either a file path or in-memory bytes.
+
+    Checks the virtual FS first for transparent zip support.
+    """
+    from module.virtual_fs import virtual_fs
+
+    # 检查虚拟文件系统（内存 zip）
+    if isinstance(image_path_or_data, str) and virtual_fs.contains(image_path_or_data):
+        data = virtual_fs.get(image_path_or_data)
+        if data is not None:
+            return Image.open(io.BytesIO(data))
+
+    # 普通文件路径
+    if isinstance(image_path_or_data, str):
+        return Image.open(image_path_or_data)
+
+    # 直接传入的 bytes
+    return Image.open(io.BytesIO(image_path_or_data))
+
+
 def encode_image_to_blob(
-    image_path: str, to_rgb: bool = False, max_size: int = 1024, quality: int = DEFAULT_IMAGE_QUALITY
+    image_path: str,
+    to_rgb: bool = False,
+    max_size: int = 1024,
+    quality: int = DEFAULT_IMAGE_QUALITY,
+    *,
+    _image_data: Optional[bytes] = None,
 ) -> Tuple[Optional[str], Optional[Pixels]]:
     """
     编码图像为 base64，带尺寸优化
+
+    支持:
+    - 字符串路径（普通文件）
+    - 字符串路径 + 虚拟 FS 中的 zip 条目（透明）
+    - 通过 _image_data 传入 bytes（调用方提供内存数据）
 
     原 encode_image 函数的改进版（不带 LRU 缓存）
     如需缓存，可在调用处自行添加
     """
     try:
-        with Image.open(image_path) as image:
+        image = _open_image_source(_image_data if _image_data is not None else image_path)
+        with image:
             image.load()
 
             # 删除 XMP 数据避免错误

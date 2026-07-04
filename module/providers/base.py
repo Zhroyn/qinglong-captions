@@ -416,6 +416,19 @@ class Provider(ABC):
         else:
             prompts = self.resolve_prompts(uri, mime, media=media)
 
+        # 调试：打印正在使用的 prompts（仅 --debug 时）
+        if getattr(self.ctx.args, "debug", False):
+            self.log(f"[bold cyan]── Prompt Context for {Path(uri).name} ──[/bold cyan]")
+            self.log(f"[dim]Provider:[/dim] {self.name}")
+            self.log(f"[dim]MIME:[/dim] {mime}")
+            if prompts.character_name:
+                self.log(f"[dim]Character:[/dim] {prompts.character_name}")
+            self.log(f"[bold]System Prompt:[/bold]")
+            self.log(str(prompts.system) if prompts.system else "[dim](empty)[/dim]")
+            self.log(f"[bold]User Prompt:[/bold]")
+            self.log(str(prompts.user) if prompts.user else "[dim](empty)[/dim]")
+            self.log(f"[bold cyan]── End Prompt Context ──[/bold cyan]")
+
         # 执行（带重试）
         retry_cfg = self.get_retry_config()
 

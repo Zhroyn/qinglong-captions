@@ -275,7 +275,7 @@ class MiniMaxCodeProvider(CloudVLMProvider):
     - 更强的 JSON 结构化输出能力
     - 支持 tags 高亮显示
 
-    Base URL: https://api.minimax.io/v1
+    Base URL: https://api.minimax.com/v1
     """
 
     @classmethod
@@ -294,7 +294,7 @@ class MiniMaxCodeProvider(CloudVLMProvider):
 
         # 获取配置
         api_key = self.ctx.args.minimax_code_api_key
-        base_url = getattr(self.ctx.args, "minimax_code_base_url", "https://api.minimax.io/v1")
+        base_url = getattr(self.ctx.args, "minimax_code_base_url", "https://api.minimax.com/v1")
         # 默认使用 M2 模型，专为代码和Agent工作流优化
         model_path = getattr(self.ctx.args, "minimax_code_model_path", "MiniMax-M2")
 

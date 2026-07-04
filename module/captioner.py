@@ -21,9 +21,6 @@ def api_process_batch(uri, mime, config, args, sha256hash, progress=None, task_i
     )
 
 
-from module.lanceexport import extract_from_lance
-from module.lanceImport import load_data, transform2lance
-
 Image.MAX_IMAGE_PIXELS = None  # Disable image size limit check
 
 console = Console(color_system="truecolor", force_terminal=True)
@@ -34,10 +31,7 @@ def process_batch(args, config):
         args,
         config,
         api_process_batch_fn=api_process_batch,
-        transform2lance_fn=transform2lance,
-        extract_from_lance_fn=extract_from_lance,
         console_obj=console,
-        load_data_fn=load_data,
     )
 
 
@@ -45,6 +39,13 @@ def setup_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(allow_abbrev=False)
 
     parser.add_argument("dataset_dir", type=str, help="directory for dataset")
+
+    parser.add_argument(
+        "--output_dir",
+        type=str,
+        default="",
+        help="Output directory for caption files (default: same directory as source files)",
+    )
 
     parser.add_argument(
         "--pair_dir",
@@ -158,7 +159,7 @@ def setup_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--minimax_api_base_url",
         type=str,
-        default="https://api.minimax.io/v1",
+        default="https://api.minimax.com/v1",
         help="Base URL for MiniMax API",
     )
 
@@ -178,7 +179,7 @@ def setup_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--minimax_code_base_url",
         type=str,
-        default="https://api.minimax.io/v1",
+        default="https://api.minimax.com/v1",
         help="Base URL for MiniMax Code API",
     )
 
@@ -647,6 +648,12 @@ def setup_parser() -> argparse.ArgumentParser:
         type=str,
         default="",
         help="Image VLM prompt template id (e.g. danbooru_tags / rating / bbox_json). Empty = follow model (current behavior).",
+    )
+
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Print debug information including the prompt context sent to the model",
     )
 
     parser.add_argument(

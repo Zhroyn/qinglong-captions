@@ -46,8 +46,13 @@ def caption_extension_from_payload(payload: object) -> Optional[str]:
     return normalize_caption_extension(payload.get("caption_extension"))
 
 
-def caption_output_path(source_path: Path, mime: str, output=None) -> Path:
+def caption_output_path(source_path: Path, mime: str, output=None, *, output_dir: Optional[Path] = None) -> Path:
     extension = caption_extension_from_payload(output) or _caption_extension_for_mime(mime)
+    if output_dir:
+        output_dir = Path(output_dir).resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target_name = source_path.with_suffix(extension).name
+        return safe_child_path(output_dir, target_name, default_name="caption" + extension)
     return safe_sibling_path(source_path, extension)
 
 
@@ -83,14 +88,24 @@ def write_markdown_output(output_dir: Path, content: str, filename: str = "resul
     return target
 
 
-def write_caption_output(source_path: Path, output, mime: str) -> tuple[Path, Optional[Path]]:
+def _output_sibling_path(source_path: Path, suffix: str, *, output_dir: Optional[Path] = None) -> Path:
+    """Resolve output path: under output_dir or sibling to source_path."""
+    if output_dir:
+        output_dir = Path(output_dir).resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target_name = source_path.with_suffix(suffix).name
+        return safe_child_path(output_dir, target_name, default_name="caption" + suffix)
+    return safe_sibling_path(source_path, suffix)
+
+
+def write_caption_output(source_path: Path, output, mime: str, *, output_dir: Optional[Path] = None) -> tuple[Path, Optional[Path]]:
     source_path = Path(source_path)
-    text_path = caption_output_path(source_path, mime, output)
+    text_path = caption_output_path(source_path, mime, output, output_dir=output_dir)
     json_path: Optional[Path] = None
 
     if _is_caption_result(output):
         if output.parsed is not None:
-            json_path = safe_sibling_path(source_path, ".json")
+            json_path = _output_sibling_path(source_path, ".json", output_dir=output_dir)
             json_path.write_text(json.dumps(output.parsed, indent=2, ensure_ascii=False), encoding="utf-8")
             text_path.write_text(_structured_description(output.parsed), encoding="utf-8")
         else:
@@ -98,7 +113,7 @@ def write_caption_output(source_path: Path, output, mime: str) -> tuple[Path, Op
         return text_path, json_path
 
     if isinstance(output, dict):
-        json_path = safe_sibling_path(source_path, ".json")
+        json_path = _output_sibling_path(source_path, ".json", output_dir=output_dir)
         json_path.write_text(json.dumps(output, indent=2, ensure_ascii=False), encoding="utf-8")
         text_path.write_text(_structured_description(output), encoding="utf-8")
         return text_path, json_path

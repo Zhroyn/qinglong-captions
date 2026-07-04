@@ -51,9 +51,17 @@ class CloudVLMProvider(Provider):
         - 图像：编码 base64 + 配对图扫描
         - 音频：小文件读 bytes，大文件留待上传
         - 视频：留待子类处理上传
+
+        自动支持 VirtualFS（内存 zip），无需临时文件。
         """
+        from module.virtual_fs import virtual_fs
+
         file_path = Path(uri)
-        file_size = file_path.stat().st_size if file_path.exists() else 0
+        # 优先从虚拟 FS 获取文件大小（内存 zip），否则从磁盘
+        if virtual_fs.contains(uri):
+            file_size = virtual_fs.file_size(uri)
+        else:
+            file_size = file_path.stat().st_size if file_path.exists() else 0
 
         # 确定模态
         if mime.startswith("video"):
@@ -78,22 +86,33 @@ class CloudVLMProvider(Provider):
             image_quality = self.get_image_quality()
             blob, pixels = encode_image_to_blob(uri, to_rgb=True, quality=image_quality)
 
-            # Pair 图像处理
+            # Pair 图像处理（从虚拟 FS 获取配对图数据）
             pair_dir = getattr(args, "pair_dir", "")
             if pair_dir and blob:
                 pair_uri = Path(pair_dir) / file_path.name
-                if pair_uri.exists():
+                if virtual_fs.contains(str(pair_uri)):
+                    # 从虚拟 FS 读取配对图
+                    pair_data = virtual_fs.get(str(pair_uri))
+                    if pair_data is not None:
+                        pair_blob, pair_pixels = encode_image_to_blob(
+                            str(pair_uri), to_rgb=True, quality=image_quality, _image_data=pair_data
+                        )
+                elif pair_uri.exists():
                     pair_blob, pair_pixels = encode_image_to_blob(str(pair_uri), to_rgb=True, quality=image_quality)
                     # 扫描额外配对图
                     pair_extras = self._scan_pair_extras(uri, pair_dir)
 
         # 音频处理（小文件直接读）
         elif mime.startswith("audio") and file_size < 20 * 1024 * 1024:
-            try:
-                with open(uri, "rb") as f:
-                    audio_blob = f.read()
-            except Exception as e:
-                print_exception(self.ctx.console, e, prefix="Failed to read audio", summary_style="yellow")
+            audio_data = virtual_fs.get(uri)
+            if audio_data is not None:
+                audio_blob = audio_data
+            else:
+                try:
+                    with open(uri, "rb") as f:
+                        audio_blob = f.read()
+                except Exception as e:
+                    print_exception(self.ctx.console, e, prefix="Failed to read audio", summary_style="yellow")
 
         return MediaContext(
             uri=uri,
@@ -119,10 +138,17 @@ class CloudVLMProvider(Provider):
         """构建云端 VLM 通用消息格式
 
         处理 video / image / 纯文本 三种场景，子类如有特殊逻辑可覆盖。
+        支持 VirtualFS（内存 zip）中的视频文件，无需临时文件。
         """
         if media.mime.startswith("video"):
-            with open(media.uri, "rb") as f:
-                video_base = _base64.b64encode(f.read()).decode("utf-8")
+            from module.virtual_fs import virtual_fs
+
+            video_data = virtual_fs.get(media.uri)
+            if video_data is not None:
+                video_base = _base64.b64encode(video_data).decode("utf-8")
+            else:
+                with open(media.uri, "rb") as f:
+                    video_base = _base64.b64encode(f.read()).decode("utf-8")
             video_data_url = f"data:{media.mime};base64,{video_base}"
             return [
                 {"role": "system", "content": prompts.system},
